@@ -17,21 +17,27 @@ jobs:
 
       - name: Unzip and build
         run: |
-          mkdir -p apk/extracted
-          unzip -o apk/*.zip -d apk/extracted
+          ZIPFILE=$(find . -type f -iname "*.zip" -not -path "./apk/extracted/*" | head -n 1)
+          echo "Found zip: $ZIPFILE"
+          [ -z "$ZIPFILE" ] && echo "No zip file in repo" && exit 1
 
-          # نلاقي مكان المشروع (فيه gradlew)
+          mkdir -p apk/extracted
+          unzip -o "$ZIPFILE" -d apk/extracted
+
           GRADLEW=$(find apk/extracted -name gradlew | head -n 1)
+          [ -z "$GRADLEW" ] && echo "No gradlew found in zip" && exit 1
           PROJECT_DIR=$(dirname "$GRADLEW")
           cd "$PROJECT_DIR"
 
-          # نثبت نسخة Gradle المستقرة
+          # تثبيت نسخة Gradle المستقرة
           sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.9-bin.zip|' gradle/wrapper/gradle-wrapper.properties
 
-          # نثبت نسخة Android Gradle Plugin
+          # تثبيت نسخة Android Gradle Plugin
           for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
-            [ -f "$f" ] && sed -i -E "s/(com\.android\.(application|library)['\"]\)? *(version)? *['\"])[0-9.]+/\18.5.2/" "$f"
+            [ -f "$f" ] && perl -pi -e 's/(com\.android\.(?:application|library).*?version\s*\(?\s*["\x27])[0-9.]+/${1}8.5.2/' "$f"
+            [ -f "$f" ] && perl -pi -e 's/(com\.android\.tools\.build:gradle:)[0-9.]+/${1}8.5.2/' "$f"
           done
+          [ -f gradle/libs.versions.toml ] && sed -i -E 's/^agp *= *"[^"]*"/agp = "8.5.2"/' gradle/libs.versions.toml
 
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace > log.txt 2>&1 || (tail -n 60 log.txt && exit 1)
