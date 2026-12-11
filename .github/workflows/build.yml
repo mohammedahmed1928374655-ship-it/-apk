@@ -1,61 +1,48 @@
-name: Build APK
+name: build
 
 on:
-  push:
   workflow_dispatch:
+  push:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.13'
+          java-version: 17
 
       - name: Unzip and build
-        shell: bash
         run: |
-          ZIP=$(find . -iname '*.zip' -not -path './.git/*' | head -n 1)
-          if [ -z "$ZIP" ]; then echo "No ZIP file found"; exit 1; fi
-          unzip -q -o "$ZIP" -d extracted
+          mkdir -p apk/extracted
+          unzip -o apk/*.zip -d apk/extracted
 
-          SETTINGS=$(find extracted -name 'settings.gradle*' -not -path '*/node_modules/*' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
-          if [ -z "$SETTINGS" ]; then echo "No Android project in ZIP"; exit 1; fi
-          cd "$(dirname "$SETTINGS")"
+          # نلاقي مكان المشروع (فيه gradlew)
+          GRADLEW=$(find apk/extracted -name gradlew | head -n 1)
+          PROJECT_DIR=$(dirname "$GRADLEW")
+          cd "$PROJECT_DIR"
 
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-          if [ ! -f .env ] && [ -f .env.example ]; then cp .env.example .env; fi
+          # نثبت نسخة Gradle المستقرة
+          sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.9-bin.zip|' gradle/wrapper/gradle-wrapper.properties
 
-          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            sed -i 's/\r$//' gradlew
-            bash gradlew assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/log.txt"
-          else
-            gradle assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/log.txt"
-          fi
+          # نثبت نسخة Android Gradle Plugin
+          for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
+            [ -f "$f" ] && sed -i -E "s/(com\.android\.(application|library)['\"]\)? *(version)? *['\"])[0-9.]+/\18.5.2/" "$f"
+          done
+
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace > log.txt 2>&1 || (tail -n 60 log.txt && exit 1)
 
       - name: Show error
         if: failure()
-        run: grep -A 15 "What went wrong" log.txt || tail -n 30 log.txt
+        run: |
+          find apk/extracted -name log.txt -exec tail -n 40 {} \;
 
-      - uses: actions/upload-artifact@v6
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: my-apk
-          path: extracted/**/*.apk
-          if-no-files-found: error
+          name: app-apk
+          path: apk/extracted/**/build/outputs/apk/debug/*.apk
