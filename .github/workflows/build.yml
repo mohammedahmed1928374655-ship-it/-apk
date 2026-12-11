@@ -15,14 +15,17 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
       - name: Unzip and build
         run: |
+          export ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+          export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+
           ZIPFILE=$(find . -type f -iname "*.zip" -not -path "./apk/extracted/*" | head -n 1)
           echo "Found zip: $ZIPFILE"
           [ -z "$ZIPFILE" ] && echo "No zip file in repo" && exit 1
@@ -30,21 +33,20 @@ jobs:
           mkdir -p apk/extracted
           unzip -o "$ZIPFILE" -d apk/extracted
 
-          # نلاقي مكان المشروع (فيه settings.gradle)
           SETTINGS=$(find apk/extracted -maxdepth 3 \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
           [ -z "$SETTINGS" ] && echo "No settings.gradle found in zip" && exit 1
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "Project dir: $PROJECT_DIR"
           cd "$PROJECT_DIR"
 
-          # تثبيت نسخة Android Gradle Plugin
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
           for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
             [ -f "$f" ] && perl -pi -e 's/(com\.android\.(?:application|library).*?version\s*\(?\s*["\x27])[0-9.]+/${1}8.5.2/' "$f"
             [ -f "$f" ] && perl -pi -e 's/(com\.android\.tools\.build:gradle:)[0-9.]+/${1}8.5.2/' "$f"
           done
           [ -f gradle/libs.versions.toml ] && sed -i -E 's/^agp *= *"[^"]*"/agp = "8.5.2"/' gradle/libs.versions.toml
 
-          # لو فيه gradle wrapper قديم نشيله عشان يستخدم Gradle المثبّت
           rm -rf gradle/wrapper gradlew gradlew.bat
 
           gradle assembleDebug --stacktrace > log.txt 2>&1 || (tail -n 60 log.txt && exit 1)
@@ -52,7 +54,7 @@ jobs:
       - name: Show error
         if: failure()
         run: |
-          find apk/extracted -name log.txt -exec tail -n 40 {} \;
+          find . -name log.txt -not -path "./.git/*" -exec tail -n 40 {} \; || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
