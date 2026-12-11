@@ -15,6 +15,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
       - name: Unzip and build
         run: |
           ZIPFILE=$(find . -type f -iname "*.zip" -not -path "./apk/extracted/*" | head -n 1)
@@ -24,13 +30,12 @@ jobs:
           mkdir -p apk/extracted
           unzip -o "$ZIPFILE" -d apk/extracted
 
-          GRADLEW=$(find apk/extracted -name gradlew | head -n 1)
-          [ -z "$GRADLEW" ] && echo "No gradlew found in zip" && exit 1
-          PROJECT_DIR=$(dirname "$GRADLEW")
+          # نلاقي مكان المشروع (فيه settings.gradle)
+          SETTINGS=$(find apk/extracted -maxdepth 3 \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
+          [ -z "$SETTINGS" ] && echo "No settings.gradle found in zip" && exit 1
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "Project dir: $PROJECT_DIR"
           cd "$PROJECT_DIR"
-
-          # تثبيت نسخة Gradle المستقرة
-          sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.9-bin.zip|' gradle/wrapper/gradle-wrapper.properties
 
           # تثبيت نسخة Android Gradle Plugin
           for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
@@ -39,8 +44,10 @@ jobs:
           done
           [ -f gradle/libs.versions.toml ] && sed -i -E 's/^agp *= *"[^"]*"/agp = "8.5.2"/' gradle/libs.versions.toml
 
-          chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace > log.txt 2>&1 || (tail -n 60 log.txt && exit 1)
+          # لو فيه gradle wrapper قديم نشيله عشان يستخدم Gradle المثبّت
+          rm -rf gradle/wrapper gradlew gradlew.bat
+
+          gradle assembleDebug --stacktrace > log.txt 2>&1 || (tail -n 60 log.txt && exit 1)
 
       - name: Show error
         if: failure()
